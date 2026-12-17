@@ -13,7 +13,7 @@
 #   OPENAI_BASE_URL   OpenAI-compatible base URL (the /chat/completions suffix is added).
 #   OPENAI_MODEL      Model id.
 #   AGENT_PROMPT      Task text when no task is passed as an argument.
-#   AGENT_MAX_STEPS   Maximum model turns (default 50).
+#   AGENT_MAX_STEPS   Maximum model turns (default 100).
 #   AGENT_MAX_OUTPUT  Maximum bytes of a tool result (default 30000).
 #   AGENT_TIMEOUT     HTTP timeout in seconds (default 300).
 #
@@ -52,7 +52,7 @@ Environment:
   OPENAI_BASE_URL   OpenAI-compatible base URL, e.g. https://api.openai.com/v1
   OPENAI_MODEL      Model id. Default: gpt-4o-mini with a key, the built-in anonymous model otherwise.
   AGENT_PROMPT      Task text when no task is passed as an argument.
-  AGENT_MAX_STEPS   Maximum model turns (default 50).
+  AGENT_MAX_STEPS   Maximum model turns (default 100).
   AGENT_MAX_OUTPUT  Maximum bytes of a tool result (default 30000).
   AGENT_TIMEOUT     HTTP timeout in seconds (default 300).
 
@@ -362,8 +362,8 @@ case "$BASE" in
   *)                  URL="$BASE/chat/completions" ;;
 esac
 
-MAX_STEPS="${AGENT_MAX_STEPS:-50}"
-case "$MAX_STEPS" in ''|*[!0-9]*|0) MAX_STEPS=50 ;; esac
+MAX_STEPS="${AGENT_MAX_STEPS:-100}"
+case "$MAX_STEPS" in ''|*[!0-9]*|0) MAX_STEPS=100 ;; esac
 MAX_OUTPUT="${AGENT_MAX_OUTPUT:-30000}"
 case "$MAX_OUTPUT" in ''|*[!0-9]*|0) MAX_OUTPUT=30000 ;; esac
 TIMEOUT="${AGENT_TIMEOUT:-300}"

@@ -56,7 +56,7 @@ The task can also come from `AGENT_PROMPT`, stdin, or an interactive prompt.
 | `OPENAI_BASE_URL` | OpenAI with key; built-in anonymous endpoint without key | `/chat/completions` is appended if missing |
 | `OPENAI_MODEL` | `gpt-4o-mini` with key; built-in anonymous model without key | Model id |
 | `AGENT_PROMPT` | unset | Task text when not passed as an argument |
-| `AGENT_MAX_STEPS` | `50` | Maximum model turns |
+| `AGENT_MAX_STEPS` | `100` | Maximum model turns |
 | `AGENT_MAX_OUTPUT` | `30000` | Tool result limit (bytes in Bash, characters in PowerShell) |
 | `AGENT_TIMEOUT` | `300` | HTTP timeout in seconds; retries twice on 408, 429, common 5xx and network errors |
 

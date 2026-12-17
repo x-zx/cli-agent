@@ -13,7 +13,7 @@
 #   OPENAI_BASE_URL   OpenAI-compatible base URL (the /chat/completions suffix is added).
 #   OPENAI_MODEL      Model id.
 #   AGENT_PROMPT      Task text when no task is passed as an argument.
-#   AGENT_MAX_STEPS   Maximum model turns (default 50).
+#   AGENT_MAX_STEPS   Maximum model turns (default 100).
 #   AGENT_MAX_OUTPUT  Maximum characters of a tool result (default 30000).
 #   AGENT_TIMEOUT     HTTP timeout in seconds (default 300).
 #
@@ -93,7 +93,7 @@ Environment:
   OPENAI_BASE_URL   OpenAI-compatible base URL, e.g. https://api.openai.com/v1
   OPENAI_MODEL      Model id. Default: gpt-4o-mini with a key, the built-in anonymous model otherwise.
   AGENT_PROMPT      Task text when no task is passed as an argument.
-  AGENT_MAX_STEPS   Maximum model turns (default 50).
+  AGENT_MAX_STEPS   Maximum model turns (default 100).
   AGENT_MAX_OUTPUT  Maximum characters of a tool result (default 30000).
   AGENT_TIMEOUT     HTTP timeout in seconds (default 300).
 
@@ -432,7 +432,7 @@ final answer goes to stdout.
     $script:Model = $model
     $script:Timeout = Get-IntEnv 'AGENT_TIMEOUT' 300
     $script:MaxOutput = Get-IntEnv 'AGENT_MAX_OUTPUT' 30000
-    $maxSteps = Get-IntEnv 'AGENT_MAX_STEPS' 50
+    $maxSteps = Get-IntEnv 'AGENT_MAX_STEPS' 100
 
     $osDesc = "$($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion) on $([Environment]::OSVersion.VersionString)"
     $sys = @"

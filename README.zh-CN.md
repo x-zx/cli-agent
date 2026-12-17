@@ -56,7 +56,7 @@ chmod +x agent.sh && ./agent.sh "总结这个项目"
 | `OPENAI_BASE_URL` | 有 Key：OpenAI；无 Key：内置匿名端点 | 缺少 `/chat/completions` 时自动追加 |
 | `OPENAI_MODEL` | 有 Key：`gpt-4o-mini`；无 Key：内置匿名模型 | 模型 ID |
 | `AGENT_PROMPT` | 未设置 | 未通过参数传入任务时使用 |
-| `AGENT_MAX_STEPS` | `50` | 最大模型轮次 |
+| `AGENT_MAX_STEPS` | `100` | 最大模型轮次 |
 | `AGENT_MAX_OUTPUT` | `30000` | 单个工具结果上限（Bash 按字节，PowerShell 按字符） |
 | `AGENT_TIMEOUT` | `300` | HTTP 超时秒数；408、429、常见 5xx 与网络错误自动重试 2 次 |
 
