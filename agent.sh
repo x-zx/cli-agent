@@ -31,7 +31,7 @@ else
   BOLD=''; DIM=''; CYAN=''; RED=''; RESET=''
 fi
 
-err() { printf '%s%s%s\n' "$RED" "agent: $*" "$RESET" >&2; }
+err() { printf '%s%s%s\n' "$RED" "cli-agent: $*" "$RESET" >&2; }
 die() { err "$*"; exit 1; }
 
 usage() {
@@ -439,8 +439,7 @@ You have full permission to run commands and read or write files. Use the tools 
   printf '}\n'
 } >> "$MSGS"
 
-printf '%scli-agent%s  model=%s  endpoint=%s  auth=%s  cwd=%s\n' \
-  "$BOLD" "$RESET" "$MODEL" "$URL" "$([ -n "$KEY" ] && printf 'api-key' || printf 'anonymous')" "$PWD" >&2
+printf '%scli-agent%s  model=%s  cwd=%s\n' "$BOLD" "$RESET" "$MODEL" "$PWD" >&2
 
 # ---------------------------------------------------------------------------
 # Tools

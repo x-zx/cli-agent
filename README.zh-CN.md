@@ -73,6 +73,3 @@ full 权限：无沙箱、无确认。命令在启动目录执行且 `stdin` 已
 - 匿名端点无需 Key，但有限流且由第三方运营；prompt 与输出可能被记录，端点或模型可能变化。正式使用请配置 `OPENAI_API_KEY`。
 - `curl | bash` 与 `irm | iex` 会执行远程代码，请固定 URL 到 commit 或 tag 并在执行前审查脚本。
 
-## 限制
-
-每次运行只处理一个任务，非流式，仅文本文件；工具命令不设超时（Ctrl-C 可中断）。已在 macOS Bash 3.2（BWK awk、mawk）和 PowerShell 7.7.1 上验证；Windows PowerShell 5.1 未在 Windows 实机运行。

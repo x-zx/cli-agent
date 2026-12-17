@@ -52,13 +52,25 @@ param(
     else { Write-Host $Text -ForegroundColor DarkGray }
   }
 
+  function Write-Banner([string]$Model) {
+    $cwd = (Get-Location).Path
+    $tail = "  model=$Model  cwd=$cwd"
+    if ($script:ErrRedirected) { [Console]::Error.WriteLine("cli-agent$tail"); return }
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+      Write-Host ("`e[1mcli-agent`e[0m$tail")
+    } else {
+      Write-Host 'cli-agent' -NoNewline -ForegroundColor White
+      Write-Host $tail
+    }
+  }
+
   function Write-ToolLine([string]$Text) {
     if ($script:ErrRedirected) { [Console]::Error.WriteLine($Text) }
     else { Write-Host $Text -ForegroundColor Cyan }
   }
 
   function Write-Err([string]$Text) {
-    $line = 'agent: ' + $Text
+    $line = 'cli-agent: ' + $Text
     if ($script:ErrRedirected) { [Console]::Error.WriteLine($line) }
     else { Write-Host $line -ForegroundColor Red }
   }
@@ -491,9 +503,7 @@ You have full permission to run commands and read or write files. Use the tools 
     try {
       [void](New-Item -ItemType Directory -Path $script:Tmp -Force)
 
-      $authMode = 'anonymous'
-      if (-not [string]::IsNullOrEmpty($script:ApiKey)) { $authMode = 'api-key' }
-      Write-Dim ("cli-agent  model={0}  endpoint={1}  auth={2}  cwd={3}" -f $script:Model, $script:Url, $authMode, (Get-Location).Path)
+      Write-Banner $script:Model
 
       $step = 0
       while ($step -lt $maxSteps) {

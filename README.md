@@ -73,6 +73,3 @@ Full permission: no sandbox, no confirmation. Commands run in the launch directo
 - The anonymous endpoint needs no key but is rate-limited and third-party; prompts and outputs may be logged, and the endpoint or model may change. Set `OPENAI_API_KEY` for real work.
 - `curl | bash` and `irm | iex` run remote code. Pin the URL to a commit or tag and review the script first.
 
-## Limits
-
-One task per run, non-streaming, text files only; tool commands have no timeout (Ctrl-C stops the run). Tested on macOS Bash 3.2 (BWK awk, mawk) and PowerShell 7.7.1; Windows PowerShell 5.1 support was not run on Windows here.
