@@ -42,7 +42,7 @@ Usage:
   bash agent.sh [options] "task"
   curl -fsSL <url> | bash -s -- "task"
   printf 'task' | bash agent.sh
-  bash agent.sh                       # asks for a task on the terminal
+  bash agent.sh                       # interactive multi-turn session
 
 Options:
   -h, --help    Show this help.
@@ -63,6 +63,8 @@ Defaults without configuration:
 
 Tools: run_command, read_file, write_file. All run without confirmation in the
 current working directory. Progress goes to stderr; the final answer to stdout.
+Interactive mode keeps conversation history across turns; /clear resets it,
+/exit (or Ctrl-D) quits.
 EOF
 }
 
@@ -370,34 +372,50 @@ TIMEOUT="${AGENT_TIMEOUT:-300}"
 case "$TIMEOUT" in ''|*[!0-9]*|0) TIMEOUT=300 ;; esac
 
 # Task: argument(s) > AGENT_PROMPT > stdin > terminal prompt (incl. /dev/tty).
+# With no task supplied and a terminal available, run an interactive multi-turn
+# session; the transcript in $MSGS accumulates across turns.
 prompt=""
+interactive=0
+input_kind=""
 src="${BASH_SOURCE[0]:-}"
 if [ $# -gt 0 ]; then
   prompt="$*"
 elif [ -n "${AGENT_PROMPT:-}" ]; then
   prompt="$AGENT_PROMPT"
 elif [ -t 0 ]; then
-  printf 'task> ' >&2
-  IFS= read -r prompt || prompt=""
+  interactive=1
+  input_kind="stdin"
 elif [ -n "$src" ]; then
   prompt=$(cat)
 elif (exec </dev/tty) 2>/dev/null; then
-  printf 'task> ' >&2
-  IFS= read -r prompt < /dev/tty || prompt=""
+  interactive=1
+  input_kind="tty"
 else
   die "no task given (pass it as an argument or set AGENT_PROMPT)"
 fi
 
-case "$prompt" in
-  *[![:space:]]*) ;;
-  *) die "empty task (usage: bash agent.sh \"your task\")" ;;
-esac
+if [ "$interactive" -eq 0 ]; then
+  case "$prompt" in
+    *[![:space:]]*) ;;
+    *) die "empty task (usage: bash agent.sh \"your task\")" ;;
+  esac
+fi
+
+# Read one line for interactive mode (prompt into $prompt). Non-zero on EOF.
+read_interactive() {
+  if [ "$input_kind" = "tty" ]; then
+    IFS= read -r prompt < /dev/tty
+  else
+    IFS= read -r prompt
+  fi
+}
 
 # ---------------------------------------------------------------------------
 # Session files
 # ---------------------------------------------------------------------------
 
 MSGS="$TMP/messages.jsonl"
+SYSMSG="$TMP/system.jsonl"
 TOOLS="$TMP/tools.json"
 REQ="$TMP/request.json"
 RESP="$TMP/response.json"
@@ -434,12 +452,14 @@ You have full permission to run commands and read or write files. Use the tools 
 {
   printf '{"role":"system","content":'
   json_quote "$SYS"
-  printf '}\n{"role":"user","content":'
-  json_quote "$prompt"
   printf '}\n'
-} >> "$MSGS"
+} > "$SYSMSG"
+cat "$SYSMSG" > "$MSGS"
 
 printf '%scli-agent%s  model=%s  cwd=%s\n' "$BOLD" "$RESET" "$MODEL" "$PWD" >&2
+if [ "$interactive" -eq 1 ]; then
+  printf '%sInteractive mode: /clear resets history, /exit or Ctrl-D quits.%s\n' "$DIM" "$RESET" >&2
+fi
 
 # ---------------------------------------------------------------------------
 # Tools
@@ -614,7 +634,8 @@ do_request() {
     break
   done
   if [ "$rc" -ne 0 ]; then
-    die "request failed (curl exit $rc): $(slurp "$TMP/curl.err")"
+    err "request failed (curl exit $rc): $(slurp "$TMP/curl.err")"
+    return 1
   fi
   HTTP=${http:-000}
 }
@@ -647,97 +668,142 @@ show_api_error() { # http dump
 # Agent loop
 # ---------------------------------------------------------------------------
 
-step=0
-while [ "$step" -lt "$MAX_STEPS" ]; do
-  step=$((step + 1))
-  build_request
-  do_request
+run_turn() { # user prompt -> 0 on final answer, 1 on failure
+  local step=0 i id name base tc_count finish
 
-  if [ "$HTTP" -lt 200 ] || [ "$HTTP" -ge 300 ]; then
-    if run_parse "$RESP" "$DUMP"; then show_api_error "$HTTP" "$DUMP"; else show_api_error "$HTTP" ""; fi
-    exit 1
-  fi
-  if ! run_parse "$RESP" "$DUMP"; then
-    err "API returned invalid JSON (HTTP $HTTP): $(head -c 500 "$RESP" | tr '\n\r' '  ')"
-    exit 1
-  fi
-  if ! awk -F '\t' '$1 == "$.choices.0.message" { f = 1 } END { exit !f }' "$DUMP"; then
-    show_api_error "$HTTP" "$DUMP"
-    exit 1
-  fi
-
-  get_field "$DUMP" '$.choices.0.message.content' "$TMP/content" 2>/dev/null || true
-  tc_count=$(awk -F '\t' '$1 == "$.choices.0.message.tool_calls" && $2 == "a" { print $3 }' "$DUMP")
-  case "$tc_count" in ''|*[!0-9]*) tc_count=0 ;; esac
-
-  if [ "$tc_count" -eq 0 ]; then
-    if [ -s "$TMP/content" ]; then
-      cat "$TMP/content"
-      if [ "$(tail -c 1 "$TMP/content" | wc -l | tr -d '[:space:]')" -eq 0 ]; then printf '\n'; fi
-      exit 0
-    fi
-    finish=""
-    if get_field "$DUMP" '$.choices.0.finish_reason' "$TMP/finish" 2>/dev/null; then
-      finish=$(slurp "$TMP/finish")
-    fi
-    err "model returned no content and no tool calls${finish:+ (finish_reason: $finish)}"
-    exit 1
-  fi
-
-  if [ -s "$TMP/content" ]; then
-    printf '%s%s%s\n' "$DIM" "$(slurp "$TMP/content")" "$RESET" >&2
-  fi
-
-  # Collect every tool call of this assistant turn.
-  rm -rf "$TMP/tc"
-  mkdir -p "$TMP/tc"
-  i=0
-  while [ "$i" -lt "$tc_count" ]; do
-    base="$.choices.0.message.tool_calls.$i"
-    get_field "$DUMP" "$base.id" "$TMP/tc/$i.id" 2>/dev/null || true
-    get_field "$DUMP" "$base.function.name" "$TMP/tc/$i.name" 2>/dev/null || true
-    get_field "$DUMP" "$base.function.arguments" "$TMP/tc/$i.args" 2>/dev/null || true
-    [ -s "$TMP/tc/$i.args" ] || printf '{}' > "$TMP/tc/$i.args"
-    [ -s "$TMP/tc/$i.id" ] || printf 'call_%s_%s' "$step" "$i" > "$TMP/tc/$i.id"
-    i=$((i + 1))
-  done
-
-  # Echo the assistant turn back into the transcript.
   {
-    printf '{"role":"assistant","content":'
-    if [ -s "$TMP/content" ]; then json_quote_file "$TMP/content"; else printf 'null'; fi
-    printf ',"tool_calls":['
-    i=0
-    while [ "$i" -lt "$tc_count" ]; do
-      [ "$i" -gt 0 ] && printf ','
-      printf '{"id":'
-      json_quote_file "$TMP/tc/$i.id"
-      printf ',"type":"function","function":{"name":'
-      json_quote_file "$TMP/tc/$i.name"
-      printf ',"arguments":'
-      json_quote_file "$TMP/tc/$i.args"
-      printf '}}'
-      i=$((i + 1))
-    done
-    printf ']}\n'
+    printf '{"role":"user","content":'
+    json_quote "$1"
+    printf '}\n'
   } >> "$MSGS"
 
-  # Execute the tools in order and return each result to the model.
-  i=0
-  while [ "$i" -lt "$tc_count" ]; do
-    id=$(slurp "$TMP/tc/$i.id")
-    name=$(slurp "$TMP/tc/$i.name")
-    execute_tool "$name" "$TMP/tc/$i.args" "$RESULT"
-    {
-      printf '{"role":"tool","tool_call_id":'
-      json_quote "$id"
-      printf ',"content":'
-      json_quote_file "$RESULT"
-      printf '}\n'
-    } >> "$MSGS"
-    i=$((i + 1))
-  done
-done
+  while [ "$step" -lt "$MAX_STEPS" ]; do
+    step=$((step + 1))
+    build_request
+    if ! do_request; then
+      return 1
+    fi
 
-err "step limit reached ($MAX_STEPS) without a final answer"
-exit 1
+    if [ "$HTTP" -lt 200 ] || [ "$HTTP" -ge 300 ]; then
+      if run_parse "$RESP" "$DUMP"; then show_api_error "$HTTP" "$DUMP"; else show_api_error "$HTTP" ""; fi
+      return 1
+    fi
+    if ! run_parse "$RESP" "$DUMP"; then
+      err "API returned invalid JSON (HTTP $HTTP): $(head -c 500 "$RESP" | tr '\n\r' '  ')"
+      return 1
+    fi
+    if ! awk -F '\t' '$1 == "$.choices.0.message" { f = 1 } END { exit !f }' "$DUMP"; then
+      show_api_error "$HTTP" "$DUMP"
+      return 1
+    fi
+
+    get_field "$DUMP" '$.choices.0.message.content' "$TMP/content" 2>/dev/null || true
+    tc_count=$(awk -F '\t' '$1 == "$.choices.0.message.tool_calls" && $2 == "a" { print $3 }' "$DUMP")
+    case "$tc_count" in ''|*[!0-9]*) tc_count=0 ;; esac
+
+    if [ "$tc_count" -eq 0 ]; then
+      if [ -s "$TMP/content" ]; then
+        # Keep the final answer in the transcript for the next interactive turn.
+        {
+          printf '{"role":"assistant","content":'
+          json_quote_file "$TMP/content"
+          printf '}\n'
+        } >> "$MSGS"
+        cat "$TMP/content"
+        if [ "$(tail -c 1 "$TMP/content" | wc -l | tr -d '[:space:]')" -eq 0 ]; then printf '\n'; fi
+        return 0
+      fi
+      finish=""
+      if get_field "$DUMP" '$.choices.0.finish_reason' "$TMP/finish" 2>/dev/null; then
+        finish=$(slurp "$TMP/finish")
+      fi
+      err "model returned no content and no tool calls${finish:+ (finish_reason: $finish)}"
+      return 1
+    fi
+
+    if [ -s "$TMP/content" ]; then
+      printf '%s%s%s\n' "$DIM" "$(slurp "$TMP/content")" "$RESET" >&2
+    fi
+
+    # Collect every tool call of this assistant turn.
+    rm -rf "$TMP/tc"
+    mkdir -p "$TMP/tc"
+    i=0
+    while [ "$i" -lt "$tc_count" ]; do
+      base="$.choices.0.message.tool_calls.$i"
+      get_field "$DUMP" "$base.id" "$TMP/tc/$i.id" 2>/dev/null || true
+      get_field "$DUMP" "$base.function.name" "$TMP/tc/$i.name" 2>/dev/null || true
+      get_field "$DUMP" "$base.function.arguments" "$TMP/tc/$i.args" 2>/dev/null || true
+      [ -s "$TMP/tc/$i.args" ] || printf '{}' > "$TMP/tc/$i.args"
+      [ -s "$TMP/tc/$i.id" ] || printf 'call_%s_%s' "$step" "$i" > "$TMP/tc/$i.id"
+      i=$((i + 1))
+    done
+
+    # Echo the assistant turn back into the transcript.
+    {
+      printf '{"role":"assistant","content":'
+      if [ -s "$TMP/content" ]; then json_quote_file "$TMP/content"; else printf 'null'; fi
+      printf ',"tool_calls":['
+      i=0
+      while [ "$i" -lt "$tc_count" ]; do
+        [ "$i" -gt 0 ] && printf ','
+        printf '{"id":'
+        json_quote_file "$TMP/tc/$i.id"
+        printf ',"type":"function","function":{"name":'
+        json_quote_file "$TMP/tc/$i.name"
+        printf ',"arguments":'
+        json_quote_file "$TMP/tc/$i.args"
+        printf '}}'
+        i=$((i + 1))
+      done
+      printf ']}\n'
+    } >> "$MSGS"
+
+    # Execute the tools in order and return each result to the model.
+    i=0
+    while [ "$i" -lt "$tc_count" ]; do
+      id=$(slurp "$TMP/tc/$i.id")
+      name=$(slurp "$TMP/tc/$i.name")
+      execute_tool "$name" "$TMP/tc/$i.args" "$RESULT"
+      {
+        printf '{"role":"tool","tool_call_id":'
+        json_quote "$id"
+        printf ',"content":'
+        json_quote_file "$RESULT"
+        printf '}\n'
+      } >> "$MSGS"
+      i=$((i + 1))
+    done
+  done
+
+  err "step limit reached ($MAX_STEPS) without a final answer"
+  return 1
+}
+
+if [ "$interactive" -eq 1 ]; then
+  while :; do
+    printf '> ' >&2
+    if ! read_interactive; then
+      printf '\n' >&2
+      break
+    fi
+    case "$prompt" in
+      *[![:space:]]*) ;;
+      *) continue ;;
+    esac
+    case "$prompt" in
+      exit|quit|/exit|/quit|:q|/q)
+        break
+        ;;
+      /clear|/new|/reset)
+        cat "$SYSMSG" > "$MSGS"
+        printf '%s[history cleared]%s\n' "$DIM" "$RESET" >&2
+        continue
+        ;;
+    esac
+    run_turn "$prompt" || true
+  done
+  exit 0
+fi
+
+run_turn "$prompt" || exit 1

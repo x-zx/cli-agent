@@ -20,7 +20,7 @@ Windows PowerShell:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/x-zx/cli-agent/main/agent.ps1 -UseBasicParsing))) "Check network status"
 ```
 
-Interactive (asks for the task):
+Interactive (multi-turn conversation; `/clear` resets history, `/exit` or Ctrl-D quits):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/x-zx/cli-agent/main/agent.sh | bash
@@ -46,7 +46,7 @@ chmod +x agent.sh && ./agent.sh "Summarize this project"
 .\agent.ps1 "Summarize this project"
 ```
 
-The task can also come from `AGENT_PROMPT`, stdin, or an interactive prompt.
+The task can also come from `AGENT_PROMPT`, stdin, or an interactive multi-turn prompt that keeps conversation history between turns (`/clear` resets it, `/exit` quits).
 
 ## Configuration
 

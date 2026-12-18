@@ -81,7 +81,7 @@ cli-agent (agent.ps1) - zero-install command-line agent (full tool permission)
 
 Usage:
   .\agent.ps1 "task"
-  irm <url> -UseBasicParsing | iex                   # asks for a task
+  irm <url> -UseBasicParsing | iex                   # interactive multi-turn session
   $env:AGENT_PROMPT = "task"; irm <url> -UseBasicParsing | iex
   "task" | .\agent.ps1
 
@@ -104,7 +104,8 @@ Defaults without configuration:
 
 Tools: run_command (PowerShell), read_file, write_file. All run without
 confirmation in the current working directory. Progress goes to stderr; the
-final answer goes to stdout.
+final answer goes to stdout. Interactive mode keeps conversation history across
+turns; /clear resets it, /exit (or Ctrl-D) quits.
 '@
     [Console]::Out.WriteLine($text)
   }
@@ -397,6 +398,7 @@ final answer goes to stdout.
       return
     }
 
+    $interactive = $false
     $prompt = ''
     if ($PromptArgs -and $PromptArgs.Count -gt 0) {
       $prompt = ($PromptArgs -join ' ')
@@ -407,9 +409,10 @@ final answer goes to stdout.
     } elseif ([Console]::IsInputRedirected) {
       $prompt = [Console]::In.ReadToEnd()
     } else {
-      try { $prompt = [string](Read-Host 'task') } catch { $prompt = '' }
+      # No task supplied and a console is available: run a multi-turn session.
+      $interactive = $true
     }
-    if ([string]::IsNullOrWhiteSpace($prompt)) {
+    if (-not $interactive -and [string]::IsNullOrWhiteSpace($prompt)) {
       Write-Err 'empty task (usage: .\agent.ps1 "your task")'
       return
     }
@@ -432,7 +435,7 @@ final answer goes to stdout.
     $script:Model = $model
     $script:Timeout = Get-IntEnv 'AGENT_TIMEOUT' 300
     $script:MaxOutput = Get-IntEnv 'AGENT_MAX_OUTPUT' 30000
-    $maxSteps = Get-IntEnv 'AGENT_MAX_STEPS' 100
+    $script:MaxSteps = Get-IntEnv 'AGENT_MAX_STEPS' 100
 
     $osDesc = "$($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion) on $([Environment]::OSVersion.VersionString)"
     $sys = @"
@@ -495,18 +498,17 @@ You have full permission to run commands and read or write files. Use the tools 
       }
     )
 
+    $script:SystemPrompt = $sys
     $script:Messages = New-Object System.Collections.ArrayList
-    [void]$script:Messages.Add([ordered]@{ role = 'system'; content = $sys })
-    [void]$script:Messages.Add([ordered]@{ role = 'user'; content = $prompt })
+    [void]$script:Messages.Add([ordered]@{ role = 'system'; content = $script:SystemPrompt })
 
-    $script:Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-' + [Guid]::NewGuid().ToString('N'))
-    try {
-      [void](New-Item -ItemType Directory -Path $script:Tmp -Force)
+    function Invoke-Turn {
+      param([string]$TurnPrompt)
 
-      Write-Banner $script:Model
+      [void]$script:Messages.Add([ordered]@{ role = 'user'; content = $TurnPrompt })
 
       $step = 0
-      while ($step -lt $maxSteps) {
+      while ($step -lt $script:MaxSteps) {
         $step++
 
         $request = [ordered]@{
@@ -526,13 +528,13 @@ You have full permission to run commands and read or write files. Use the tools 
             $errData = Convert-FromJsonSafe ([string]$res.Text)
             Write-Err ("API error (HTTP {0}): {1}" -f $status, (Get-ApiErrorText $errData ([string]$res.Text)))
           }
-          return
+          return $false
         }
 
         $data = Convert-FromJsonSafe ([string]$res.Text)
         if ($null -eq $data) {
           Write-Err ("API returned invalid JSON (HTTP {0}): {1}" -f $status, (Short-Line ([string]$res.Text) 300))
-          return
+          return $false
         }
         $choice = $null
         if ($data.PSObject.Properties['choices'] -and $null -ne $data.choices) {
@@ -541,7 +543,7 @@ You have full permission to run commands and read or write files. Use the tools 
         }
         if ($null -eq $choice -or $null -eq $choice.message) {
           Write-Err ("API error (HTTP {0}): {1}" -f $status, (Get-ApiErrorText $data ([string]$res.Text)))
-          return
+          return $false
         }
 
         $msgObj = $choice.message
@@ -557,11 +559,13 @@ You have full permission to run commands and read or write files. Use the tools 
             $suffix = ''
             if (-not [string]::IsNullOrEmpty($finish)) { $suffix = " (finish_reason: $finish)" }
             Write-Err ("model returned no content and no tool calls" + $suffix)
-            return
+            return $false
           }
+          # Keep the final answer in the transcript for the next interactive turn.
+          [void]$script:Messages.Add([ordered]@{ role = 'assistant'; content = $content })
           [Console]::Out.Write($content)
           if (-not $content.EndsWith("`n")) { [Console]::Out.Write("`n") }
-          return
+          return $true
         }
 
         if (-not [string]::IsNullOrEmpty($content)) { Write-Dim $content }
@@ -614,7 +618,41 @@ You have full permission to run commands and read or write files. Use the tools 
         }
       }
 
-      Write-Err "step limit reached ($maxSteps) without a final answer"
+      Write-Err "step limit reached ($($script:MaxSteps)) without a final answer"
+      return $false
+    }
+
+    $script:Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('agent-' + [Guid]::NewGuid().ToString('N'))
+    try {
+      [void](New-Item -ItemType Directory -Path $script:Tmp -Force)
+
+      Write-Banner $script:Model
+
+      if ($interactive) {
+        Write-Dim 'Interactive mode: /clear resets history, /exit or Ctrl-D quits.'
+        while ($true) {
+          try { [Console]::Error.Write('> ') } catch {}
+          $line = $null
+          $readFailed = $false
+          try { $line = [Console]::ReadLine() } catch { $readFailed = $true }
+          if ($readFailed) {
+            try { $line = [string](Read-Host '>') } catch { break }
+          }
+          if ($null -eq $line) { break }
+          $trimmed = $line.Trim()
+          if ([string]::IsNullOrEmpty($trimmed)) { continue }
+          if ($trimmed -eq 'exit' -or $trimmed -eq 'quit' -or $trimmed -eq '/exit' -or $trimmed -eq '/quit' -or $trimmed -eq ':q' -or $trimmed -eq '/q') { break }
+          if ($trimmed -eq '/clear' -or $trimmed -eq '/new' -or $trimmed -eq '/reset') {
+            $script:Messages.Clear()
+            [void]$script:Messages.Add([ordered]@{ role = 'system'; content = $script:SystemPrompt })
+            Write-Dim '[history cleared]'
+            continue
+          }
+          [void](Invoke-Turn -TurnPrompt $line)
+        }
+      } else {
+        [void](Invoke-Turn -TurnPrompt $prompt)
+      }
     } finally {
       if (-not [string]::IsNullOrEmpty($script:Tmp) -and [System.IO.Directory]::Exists($script:Tmp)) {
         Remove-Item -LiteralPath $script:Tmp -Recurse -Force -ErrorAction SilentlyContinue

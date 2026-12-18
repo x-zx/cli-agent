@@ -20,7 +20,7 @@ Windows PowerShell：
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/x-zx/cli-agent/main/agent.ps1 -UseBasicParsing))) "检查网络情况"
 ```
 
-交互式（运行后询问任务）：
+交互式（多轮连续对话；`/clear` 清空历史，`/exit` 或 Ctrl-D 退出）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/x-zx/cli-agent/main/agent.sh | bash
@@ -46,7 +46,7 @@ chmod +x agent.sh && ./agent.sh "总结这个项目"
 .\agent.ps1 "总结这个项目"
 ```
 
-任务也可通过 `AGENT_PROMPT`、标准输入传入，或省略参数后交互输入。
+任务也可通过 `AGENT_PROMPT`、标准输入传入，或省略参数后进入交互式多轮对话（保留上下文，`/clear` 清空历史，`/exit` 退出）。
 
 ## 配置
 
